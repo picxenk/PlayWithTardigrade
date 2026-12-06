@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tardigrade</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b0c0c;
+        cursor: crosshair;
+      }
+      canvas {
+        display: block;
+      }
+      .hud {
+        position: fixed;
+        font: 11px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+        color: rgba(20, 26, 28, 0.72);
+        letter-spacing: 0.04em;
+        pointer-events: none;
+        user-select: none;
+      }
+      #status {
+        top: 14px;
+        left: 16px;
+      }
+      #help {
+        bottom: 14px;
+        left: 16px;
+        color: rgba(20, 26, 28, 0.5);
+      }
+      #scale {
+        top: 16px;
+        right: 20px;
+        text-align: center;
+      }
+      #scale-bar {
+        height: 2px;
+        margin-bottom: 3px;
+        background: rgba(20, 26, 28, 0.72);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status" class="hud"></div>
+    <div id="help" class="hud">
+      WASD / 방향키 이동 · 마우스 머리 방향 · 휠 배율 · Q/E 초점 · Tab 자유 관찰
+    </div>
+    <div id="scale" class="hud">
+      <div id="scale-bar"></div>
+      100 µm
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

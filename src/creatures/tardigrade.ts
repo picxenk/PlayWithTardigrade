@@ -5,7 +5,7 @@ interface Vec {
   y: number;
 }
 
-interface Leg {
+export interface Leg {
   pair: number;
   far: boolean;
   foot: Vec;
@@ -25,7 +25,7 @@ interface Granule {
   ring: boolean;
 }
 
-interface SpineSample {
+export interface SpineSample {
   x: number;
   y: number;
   tx: number;
@@ -37,7 +37,7 @@ interface SpineSample {
 
 const SEGMENTS = 5;
 const SPACING = 30;
-const R = 24;
+export const R = 24;
 const LEG_LEN = R * 0.85;
 const STEP_LEN = 14;
 const STEP_TIME = 0.2;
@@ -68,11 +68,11 @@ export class Tardigrade {
   private heading = 0;
   private look = 0;
   /** Which side of the spine the belly is on: +1 or -1, eased through 0 as the body rolls over. */
-  private side = 1;
+  side = 1;
   private sideTarget = 1;
-  private time = 0;
+  time = 0;
   private gait = 0;
-  private legs: Leg[] = [];
+  readonly legs: Leg[] = [];
   private granules: Granule[] = [];
 
   constructor(x: number, y: number) {
@@ -128,6 +128,10 @@ export class Tardigrade {
 
   get velocity(): Vec {
     return this.vel;
+  }
+
+  get speedFrac(): number {
+    return Math.min(1, Math.hypot(this.vel.x, this.vel.y) / 70);
   }
 
   /**
@@ -356,7 +360,7 @@ export class Tardigrade {
   }
 
   /** Catmull-Rom point on the spine. `u` runs from the nose (0) to the tail tip. */
-  private sample(u: number, speedFrac = 0): SpineSample {
+  sample(u: number, speedFrac = 0): SpineSample {
     const c = this.ctrl;
     const i = Math.min(Math.floor(u), U_MAX - 1);
     const f = u - i;
@@ -383,7 +387,7 @@ export class Tardigrade {
     return { x, y, tx, ty, nx: -ty, ny: tx, r };
   }
 
-  private legHome(leg: Leg): { hip: Vec; home: Vec } {
+  legHome(leg: Leg): { hip: Vec; home: Vec } {
     const s = this.sample(leg.pair + 2);
     const vx = s.nx * this.side;
     const vy = s.ny * this.side;

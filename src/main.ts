@@ -2,6 +2,7 @@ import { Application, Container, Graphics } from 'pixi.js';
 import { Camera } from './camera/camera';
 import { Tardigrade } from './creatures/tardigrade';
 import { Input } from './input/input';
+import { Tardigrade3D } from './render/tardigrade3d';
 import { MicroscopeFilter } from './shaders/microscope';
 import { Debris } from './world/debris';
 
@@ -29,7 +30,8 @@ async function start(): Promise<void> {
 
   const backdrop = new Graphics();
   const world = new Container();
-  world.addChild(tardigrade.container);
+  const tardigrade3d = new Tardigrade3D(BACKGROUND);
+  world.addChild(tardigrade.container, tardigrade3d.container);
   app.stage.addChild(backdrop, debris.back, world, debris.front);
 
   const microscope = new MicroscopeFilter();
@@ -42,6 +44,7 @@ async function start(): Promise<void> {
 
   let time = 0;
   let freeLook = false;
+  let volumetric = true;
   const freeTarget = { x: 0, y: 0 };
   let wanderAngle = 0;
   let wanderRest = 0;
@@ -50,6 +53,8 @@ async function start(): Promise<void> {
     const dt = Math.min(ticker.deltaMS / 1000, 0.05);
     time += dt;
     const { width, height } = app.screen;
+
+    if (input.justPressed('KeyV')) volumetric = !volumetric;
 
     if (input.justPressed('Tab')) {
       freeLook = !freeLook;
@@ -98,14 +103,18 @@ async function start(): Promise<void> {
       jitterX: jitter.x,
       jitterY: jitter.y,
     });
-    tardigrade.draw(Math.max(0, Math.abs(focus) - 0.03) * (8 + camera.zoom * 8));
+    const blur = Math.max(0, Math.abs(focus) - 0.03) * (8 + camera.zoom * 8);
+    tardigrade.container.visible = !volumetric;
+    tardigrade3d.visible = volumetric;
+    if (volumetric) tardigrade3d.draw(tardigrade, blur);
+    else tardigrade.draw(blur);
 
     microscope.time = time;
     // Higher magnification gathers less light.
     microscope.brightness = 1.07 - 0.04 * camera.zoom;
 
     status.textContent =
-      `BF  ${(camera.zoom * 12.5).toFixed(0)}×   Z ${(camera.focus * 40).toFixed(1)} µm` + (freeLook ? '   자유 관찰' : '');
+      `BF  ${(camera.zoom * 12.5).toFixed(0)}×   Z ${(camera.focus * 40).toFixed(1)} µm` + (volumetric ? '   3D' : '   2D') + (freeLook ? '   자유 관찰' : '');
     scaleBar.style.width = `${100 * UNITS_PER_MICRON * camera.zoom}px`;
 
     input.endFrame();

@@ -1,4 +1,6 @@
 import { BlurFilter, Container, Graphics } from 'pixi.js';
+import type { Absorb } from '../world/food';
+import type { Ground, GroundHit } from '../world/moss';
 
 interface Vec {
   x: number;
@@ -46,6 +48,20 @@ const ACCEL = 230;
 const DRAG = 3;
 const MAX_BEND = 0.45;
 const MAX_LOOK = 0.7;
+/** How far the spine rides above a stem's centre line while clinging. */
+const CLING = R * 1.6;
+const FLOAT_THRUST = 0.4;
+const STYLET_LEN = 16;
+const DIGEST_RATE = 0.012;
+
+export interface Env {
+  ground?: Ground | null;
+  gripping?: boolean;
+  /** Extra thrust factor, e.g. while feeding. */
+  thrust?: number;
+  /** Holding the stylets out. */
+  stab?: boolean;
+}
 
 // Radius at each spine control point: nose, head, four trunk segments, tail tip.
 const PROFILE = [0.34, 0.74, 0.96, 1.06, 1.04, 0.88, 0.42].map((v) => v * R);
@@ -74,6 +90,14 @@ export class Tardigrade {
   private gait = 0;
   readonly legs: Leg[] = [];
   private granules: Granule[] = [];
+  private grip: GroundHit | null = null;
+  /** Stylet protrusion, 0..1. */
+  stylet = 0;
+  /** Gut contents: amount (0..1.6) and the mixed absorption colour. */
+  readonly gut = { amount: 0, absorb: [0, 0, 0] as Absorb };
+  /** Food currently streaming up the buccal tube, 0..1, and its colour. */
+  flow = 0;
+  flowAbsorb: Absorb = [0, 0, 0];
 
   constructor(x: number, y: number) {
     for (let i = 0; i < SEGMENTS; i++) this.pts.push({ x: x - i * SPACING, y });
@@ -138,15 +162,30 @@ export class Tardigrade {
    * @param move desired crawl direction in world space, length 0..1
    * @param aim world point the head turns toward, or null
    */
-  update(dt: number, move: Vec, aim: Vec | null): void {
+  update(dt: number, move: Vec, aim: Vec | null, env: Env = {}): void {
     this.time += dt;
     const head = this.pts[0];
 
+    const ground = env.ground ?? null;
+    this.grip = env.gripping && ground ? ground.nearest(this.pts[1].x, this.pts[1].y) : null;
+    if (this.grip && this.grip.dist > CLING * 2.2) this.grip = null;
+    const grip = this.grip;
+
+    if (grip && Math.hypot(move.x, move.y) > 0.01) {
+      // Clinging: crawl along the stem rather than off it.
+      const along = move.x * grip.tx + move.y * grip.ty;
+      const sign = Math.abs(along) > 0.15 ? Math.sign(along) : Math.sign(Math.cos(this.heading) * grip.tx + Math.sin(this.heading) * grip.ty) || 1;
+      const m = Math.hypot(move.x, move.y);
+      move = { x: grip.tx * sign * m, y: grip.ty * sign * m };
+    }
+
     const mag = Math.hypot(move.x, move.y);
     if (mag > 0.01) {
-      const diff = wrapAngle(Math.atan2(move.y, move.x) - this.heading);
+      let diff = wrapAngle(Math.atan2(move.y, move.x) - this.heading);
+      // Straight behind: commit to one turning direction instead of dithering at ±π.
+      if (Math.abs(diff) > Math.PI - 0.1) diff = Math.abs(diff);
       this.heading += clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
-      const thrust = ACCEL * mag * Math.max(0.12, Math.cos(diff));
+      const thrust = ACCEL * mag * Math.max(0.12, Math.cos(diff)) * (grip ? 1 : FLOAT_THRUST) * (env.thrust ?? 1);
       this.vel.x += Math.cos(this.heading) * thrust * dt;
       this.vel.y += Math.sin(this.heading) * thrust * dt;
     }
@@ -168,9 +207,30 @@ export class Tardigrade {
       prevAngle = angle;
     }
 
-    const facing = Math.cos(this.heading);
-    if (facing > 0.2) this.sideTarget = 1;
-    else if (facing < -0.2) this.sideTarget = -1;
+    if (grip) {
+      // Hold every segment at clinging height above the stem.
+      const pull = 1 - Math.exp(-5 * dt);
+      for (const p of this.pts) {
+        const hit = ground!.nearest(p.x, p.y);
+        if (!hit || hit.dist < 1e-3) continue;
+        const k = (CLING - hit.dist) / hit.dist;
+        p.x += (p.x - hit.x) * k * pull;
+        p.y += (p.y - hit.y) * k * pull;
+      }
+      // Belly toward the stem.
+      const nx = -Math.sin(this.heading);
+      const ny = Math.cos(this.heading);
+      const toStem = (grip.x - this.pts[1].x) * nx + (grip.y - this.pts[1].y) * ny;
+      this.sideTarget = toStem >= 0 ? 1 : -1;
+    } else {
+      const facing = Math.cos(this.heading);
+      if (facing > 0.2) this.sideTarget = 1;
+      else if (facing < -0.2) this.sideTarget = -1;
+    }
+
+    this.stylet += ((env.stab ? 1 : 0) - this.stylet) * (1 - Math.exp(-(env.stab ? 9 : 5) * dt));
+    this.flow *= Math.exp(-3 * dt);
+    this.gut.amount = Math.max(0, this.gut.amount - DIGEST_RATE * dt);
     this.side += (this.sideTarget - this.side) * (1 - Math.exp(-4 * dt));
 
     let lookTarget = 0;
@@ -184,7 +244,29 @@ export class Tardigrade {
     this.gait += (speed * dt) / SPACING;
 
     this.buildControls();
-    this.updateLegs(dt, speed);
+    this.updateLegs(dt, speed, grip ? ground : null);
+  }
+
+  get gripping(): boolean {
+    return this.grip !== null;
+  }
+
+  /** Mouth opening, and the stylet tip in front of it. */
+  get mouth(): { x: number; y: number; tx: number; ty: number; tipX: number; tipY: number } {
+    const s = this.sample(0);
+    const x = s.x + s.tx * 6;
+    const y = s.y + s.ty * 6;
+    const len = STYLET_LEN * this.stylet;
+    return { x, y, tx: s.tx, ty: s.ty, tipX: x + s.tx * len, tipY: y + s.ty * len };
+  }
+
+  /** Swallow `amount` of food with the given gut colour. */
+  feed(absorb: Absorb, amount: number): void {
+    const total = this.gut.amount + amount;
+    for (let i = 0; i < 3; i++) this.gut.absorb[i] = (this.gut.absorb[i] * this.gut.amount + absorb[i] * amount) / total;
+    this.gut.amount = Math.min(1.6, total);
+    this.flow = 1;
+    this.flowAbsorb = absorb;
   }
 
   /** @param blur defocus strength in pixels; 0 when the animal is in the focal plane */
@@ -246,6 +328,13 @@ export class Tardigrade {
     // Gut running down the trunk.
     this.strokeSpine(g, samples, 1.7, 5.3, R * 0.95, 0x9a8a4e, 0.16);
     this.strokeSpine(g, samples, 1.9, 5.1, R * 0.5, 0x8a7a3e, 0.14);
+    if (this.gut.amount > 0.01) {
+      this.strokeSpine(g, samples, 1.9, 5.1, R * 0.55, absorbColor(this.gut.absorb), Math.min(0.6, this.gut.amount * 0.45));
+    }
+    if (this.stylet > 0.05) {
+      const m = this.mouth;
+      g.moveTo(m.x - m.tx * 10, m.y - m.ty * 10).lineTo(m.tipX, m.tipY).stroke({ color: 0x2a2018, width: 1.4, alpha: 0.8 });
+    }
 
     // Folds between segments.
     for (const u of [0.55, 1.5, 2.5, 3.5, 4.5]) {
@@ -404,7 +493,7 @@ export class Tardigrade {
     return { hip, home };
   }
 
-  private updateLegs(dt: number, speed: number): void {
+  private updateLegs(dt: number, speed: number, ground: Ground | null): void {
     for (const leg of this.legs) {
       const { hip, home } = this.legHome(leg);
       const partner = this.legs.find((l) => l.pair === leg.pair && l.far !== leg.far)!;
@@ -426,6 +515,12 @@ export class Tardigrade {
           leg.from = { ...leg.foot };
           const lead = speed > 5 ? (STEP_LEN * 0.9) / speed : 0;
           leg.to = { x: home.x + this.vel.x * lead, y: home.y + this.vel.y * lead };
+          // Plant the foot on the stem when it is within reach.
+          const hit = ground?.nearest(leg.to.x, leg.to.y);
+          if (hit && Math.hypot(hit.x - hip.x, hit.y - hip.y) < LEG_LEN * 1.5) {
+            const k = hit.dist > 1e-3 ? 4.5 / hit.dist : 0;
+            leg.to = { x: hit.x + (leg.to.x - hit.x) * k, y: hit.y + (leg.to.y - hit.y) * k };
+          }
         }
       }
 
@@ -454,6 +549,12 @@ function arc(out: number[], cx: number, cy: number, r: number, from: number, to:
     const a = from + ((to - from) * i) / steps;
     out.push(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
   }
+}
+
+/** Colour seen through a thick layer of material with this absorption. */
+export function absorbColor(a: Absorb): number {
+  const ch = (k: number) => Math.round(255 * Math.exp(-a[k] * 30));
+  return (ch(0) << 16) | (ch(1) << 8) | ch(2);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

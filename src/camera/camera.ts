@@ -1,5 +1,7 @@
 export const ZOOM_MIN = 0.9;
 export const ZOOM_MAX = 4;
+/** Magnification the camera eases to while the animal feeds. */
+const CLOSE_UP_ZOOM = 3.3;
 
 export class Camera {
   x = 0;
@@ -8,9 +10,11 @@ export class Camera {
   zoomTarget = 2;
   focus = 0;
   focusTarget = 0;
+  /** Automatic close-up blend, 0..1. */
+  private close = 0;
   private time = 0;
 
-  update(dt: number, targetX: number, targetY: number, wheel: number, focusDir: number): void {
+  update(dt: number, targetX: number, targetY: number, wheel: number, focusDir: number, closeUp = 0): void {
     this.time += dt;
 
     const follow = 1 - Math.exp(-2.5 * dt);
@@ -18,7 +22,10 @@ export class Camera {
     this.y += (targetY - this.y) * follow;
 
     this.zoomTarget = clamp(this.zoomTarget * Math.exp(-wheel * 0.0015), ZOOM_MIN, ZOOM_MAX);
-    this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-6 * dt));
+    // Slow in, slower out, like a camera operator reacting to the action.
+    this.close += (closeUp - this.close) * (1 - Math.exp(-(closeUp > this.close ? 0.9 : 0.5) * dt));
+    const target = this.zoomTarget + (Math.max(this.zoomTarget, CLOSE_UP_ZOOM) - this.zoomTarget) * this.close;
+    this.zoom += (target - this.zoom) * (1 - Math.exp(-6 * dt));
 
     this.focusTarget = clamp(this.focusTarget + focusDir * 0.5 * dt, -1, 1);
     this.focus += (this.focusTarget - this.focus) * (1 - Math.exp(-8 * dt));

@@ -4,6 +4,7 @@ export class Input {
   mouseX = window.innerWidth / 2;
   mouseY = window.innerHeight / 2;
   wheel = 0;
+  mouseDown = false;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
@@ -12,7 +13,16 @@ export class Input {
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDown = false;
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (e.button === 0) this.mouseDown = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDown = false;
+    });
     window.addEventListener('mousemove', (e) => {
       this.mouseX = e.clientX;
       this.mouseY = e.clientY;

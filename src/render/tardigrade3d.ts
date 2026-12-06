@@ -44,6 +44,8 @@ uniform vec4 uBulb;
 uniform vec4 uEye;
 uniform vec4 uStylets[5];
 uniform vec3 uBg;
+uniform vec4 uGut;
+uniform vec4 uFlow;
 uniform float uDepth;
 uniform float uTime;
 
@@ -173,6 +175,22 @@ void main(void) {
   float gutD = 1e5;
   for (int i = 4; i < ${SPINE_N - 2}; i++) gutD = min(gutD, segDist(p, uSpine[i].xy, uSpine[i + 1].xy));
   organs += vec3(0.004, 0.0035, 0.009) * chord(gutD, R_GUT);
+  organs += uGut.rgb * chord(gutD, R_GUT * uGut.w);
+
+  // Prey contents pulsing up the buccal tube and into the gut.
+  if (uFlow.w > 0.01) {
+    float offset = 0.0;
+    for (int k = 0; k < 2; k++) {
+      vec2 a = k == 0 ? uStylets[0].xy : uStylets[0].zw;
+      vec2 ba = (k == 0 ? uStylets[0].zw : uSpine[4].xy) - a;
+      float len = length(ba);
+      float h = clamp(dot(p - a, ba) / (len * len), 0.0, 1.0);
+      float d = length(p - a - ba * h);
+      float pulse = 0.5 + 0.5 * sin((offset + h * len) * 0.45 - uTime * 16.0);
+      organs += uFlow.rgb * 9.0 * exp(-d * d / (k == 0 ? 3.0 : 10.0)) * pulse * uFlow.w;
+      offset += len;
+    }
+  }
 
   // Pharyngeal bulb, buccal tube, stylets, eye spot.
   float bd = length(p - uBulb.xy);
@@ -247,6 +265,8 @@ export class Tardigrade3D {
         value: new Float32Array([((background >> 16) & 255) / 255, ((background >> 8) & 255) / 255, (background & 255) / 255]),
         type: 'vec3<f32>',
       },
+      uGut: { value: new Float32Array([0, 0, 0, 1]), type: 'vec4<f32>' },
+      uFlow: { value: new Float32Array(4), type: 'vec4<f32>' },
       uDepth: { value: R * 1.25, type: 'f32' },
       uTime: { value: 0, type: 'f32' },
     });
@@ -339,6 +359,23 @@ export class Tardigrade3D {
       const w = c.w + 0.04 * Math.sin(t.time * 0.8 + c.phase * 2);
       cells.set([s.x + s.nx * w * s.r, s.y + s.ny * w * s.r, c.r, c.big ? 0 : 1], i * 4);
     });
+
+    const gut = t.gut;
+    const k = Math.min(gut.amount, 1.6) * 0.6;
+    (u.uGut as Float32Array).set([gut.absorb[0] * k, gut.absorb[1] * k, gut.absorb[2] * k, 1 + 0.3 * Math.min(1, gut.amount)]);
+    (u.uFlow as Float32Array).set([...t.flowAbsorb, t.flow]);
+
+    if (t.stylet > 0.05) {
+      // The stylets slide out through the mouth as a pair of fine needles.
+      const m = t.mouth;
+      for (const k2 of [-1, 1]) {
+        claws
+          .moveTo(m.x - m.ty * k2 * 0.8, m.y + m.tx * k2 * 0.8)
+          .lineTo(m.tipX + -m.ty * k2 * 0.3, m.tipY + m.tx * k2 * 0.3)
+          .stroke({ color: 0x241c14, width: 1.1, alpha: 0.85 });
+      }
+      grow(m.tipX, m.tipY);
+    }
 
     u.uTime = t.time;
     this.uniforms.update();
